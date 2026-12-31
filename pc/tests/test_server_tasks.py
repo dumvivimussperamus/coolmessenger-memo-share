@@ -104,18 +104,19 @@ class ServerTaskTests(unittest.TestCase):
     def test_view_settings_persist(self):
         with mock.patch.object(config, "SETTINGS_FILE", self.root / "settings.json"), \
                 mock.patch.object(config, "ensure_directories", lambda: None):
-            self.assertEqual({"text_size": "normal", "list_share": None, "review_first": False}, config.get_ui())
+            self.assertEqual({"text_size": "normal", "list_share": None, "review_first": False, "period": "60"}, config.get_ui())
             self.call("/api/ui", {"text_size": "xlarge"})
+            self.call("/api/ui", {"period": "2025-01-01"})
             self.call("/api/ui", {"list_share": 60, "review_first": True})
-            self.assertEqual({"text_size": "xlarge", "list_share": 60, "review_first": True}, self.call("/api/bootstrap")["ui"])
-            for bad in ({"text_size": "huge"}, {"list_share": 95}, {"list_share": "60"}):
+            self.assertEqual({"text_size": "xlarge", "list_share": 60, "review_first": True, "period": "2025-01-01"}, self.call("/api/bootstrap")["ui"])
+            for bad in ({"text_size": "huge"}, {"list_share": 95}, {"list_share": "60"}, {"period": "45"}, {"period": "2100-01-01"}):
                 with self.subTest(bad=bad), self.assertRaises(urllib.error.HTTPError) as raised:
                     self.call("/api/ui", bad)
                 raised.exception.close()
             with urllib.request.urlopen(f"http://127.0.0.1:{self.server.server_address[1]}/", timeout=5) as response:
                 self.assertIn('data-text-size="xlarge"', response.read().decode())
             self.call("/api/ui", {"list_share": None, "review_first": False})
-            self.assertEqual({"text_size": "xlarge", "list_share": None, "review_first": False}, config.get_ui())
+            self.assertEqual({"text_size": "xlarge", "list_share": None, "review_first": False, "period": "2025-01-01"}, config.get_ui())
 
     def test_token_and_status_are_checked(self):
         for path, body, token in (("/api/tasks", None, "x"), ("/api/tasks/mark", {"source_key": 1, "status": "done"}, "x"),

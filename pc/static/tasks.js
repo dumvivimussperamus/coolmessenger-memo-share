@@ -50,7 +50,8 @@ function fileLine(files) {
 }
 
 function shortDate(value) {
-  return String(value || "").slice(5, 16).replace("/", ".");
+  const text = String(value || "");
+  return text.slice(text.startsWith(String(new Date().getFullYear())) ? 5 : 0, 16).replaceAll("/", ".");
 }
 
 function actionButtons(task) {
@@ -222,7 +223,7 @@ async function markTask(task, mark) {
 async function loadTasks(force = false, keepShown = false) {
   $("tasksLoading").classList.remove("hidden");
   try {
-    const data = await api(`/api/tasks?days=${refs.periodSelect.value}&force=${force ? 1 : 0}`);
+    const data = await api(`/api/tasks?days=${periodDays()}&force=${force ? 1 : 0}`);
     taskState.items = data.items;
     taskState.picked = new Set(data.items.filter((task) => !task.sent && taskState.picked.has(task.source_key)).map((task) => task.source_key));
     taskState.undo = data.undo;
@@ -253,5 +254,4 @@ function showView(view) {
 document.querySelectorAll(".message-tab").forEach((tab) => tab.addEventListener("click", () => showView(tab.dataset.view)));
 refs.searchInput.addEventListener("input", renderTasks);
 refs.hidePast.addEventListener("change", renderTasks);
-refs.periodSelect.addEventListener("change", () => loadTasks(false));
 $("refreshButton").addEventListener("click", () => loadTasks(true));

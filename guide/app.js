@@ -8,18 +8,20 @@ $('#themes').append(...THEMES.map(([id,t,c],i)=>radio('theme',id,t,!i,c)));
 $('#sizes').append(...SIZES.map(([id,t],i)=>radio('size',id,t,i===1)));
 
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,0)}-${String(d.getDate()).padStart(2,0)}`};
-form.start.value=today();
+form.start.value=form.filesStart.value=today();
+const yearsAgo=n=>{const [y,m,d]=today().split('-').map(Number);return `${y-n}-${String(m).padStart(2,0)}-${String(m===2&&d===29?28:d).padStart(2,0)}`};
 const KEY='memo-guide-options';
 try{const saved=JSON.parse(localStorage.getItem(KEY)||'{}');for(const [n,v] of Object.entries(saved)){const f=form.elements[n];if(!f)continue;if(f.type==='checkbox')f.checked=v===true;else f.value=v}}catch{}
 
+const daysAgo=n=>{const d=new Date();d.setDate(d.getDate()-n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,0)}-${String(d.getDate()).padStart(2,0)}`};
 const clock=v=>{const [h,m]=v.split(':').map(Number);return `${h<12?'오전':h<18?'오후':'저녁'} ${h%12||12}시${m?` ${m}분`:''}`.replace('오후 12시','낮 12시').replace('오전 12시','밤 12시')};
 const day=v=>{const [y,m,d]=v.split('-').map(Number);return `${y}년 ${m}월 ${d}일`};
 const folder=()=>form.folder.value.replace(/["'`\\\/<>{}$\u0000-\u001f]/g,'').trim()||'업무 알림';
 function read(){
   const f=form,theme=THEMES.find(t=>t[0]===f.theme.value)||THEMES[0],size=SIZES.findIndex(s=>s[0]===f.size.value);
-  const list=f.listOn.checked?f.list.value||'08:00':'',alert=f.alertOn.checked?f.alert.value||'12:20':'',start=f.start.value||today(),weekends=f.weekends.value==='1';
-  return {raw:{theme:theme[0],text_size:SIZES[size][0],start_date:start,folder_name:folder(),list_time:list,alert_time:alert,weekends},
-    list:list&&clock(list),alert:alert&&clock(alert),weekends,days:weekends?'매일':'평일',notes:f.notes.checked,files:f.files.checked,start:day(start),folder:folder(),
+  const list=f.listOn.checked?f.list.value||'08:00':'',alert=f.alertOn.checked?f.alert.value||'12:20':'',start={today:today(),1:yearsAgo(1),2:yearsAgo(2)}[f.startKind.value]||f.start.value||today(),filesFrom=f.filesKind.value==='date'&&f.filesStart.value||'',weekends=f.weekends.value==='1';
+  return {raw:{theme:theme[0],text_size:SIZES[size][0],start_date:start,files_start_date:filesFrom===start?'':filesFrom,period:start<daysAgo(60)?start:'60',folder_name:folder(),list_time:list,alert_time:alert,weekends},
+    list:list&&clock(list),alert:alert&&clock(alert),weekends,days:weekends?'매일':'평일',notes:f.notes.checked,files:f.files.checked,start:day(start),old:start<daysAgo(60),filesFrom:filesFrom&&filesFrom!==start?day(filesFrom):'',folder:folder(),
     auto:f.auto.checked,autoFrom:f.auto.checked&&f.autoFrom.value?day(f.autoFrom.value):'',theme:theme[0],themeName:theme[1],size,sizeName:SIZES[size][1]};
 }
 const webFile=(name,o)=>{
@@ -59,6 +61,7 @@ const stepPre=STEPS.map(([title,fn])=>{const li=el('li',{className:'card'});cons
 function update(){
   const o=read(),f=form,ask=$('[name=mode]:checked').value==='ask';
   f.list.disabled=!f.listOn.checked;f.alert.disabled=!f.alertOn.checked;f.autoFrom.disabled=!f.auto.checked;
+  f.start.hidden=f.startKind.value!=='date';f.filesStart.hidden=f.filesKind.value!=='date';$('#filesFromRow').hidden=!o.files;$('#longNote').hidden=!o.old;
   const same=o.raw.list_time&&o.raw.list_time===o.raw.alert_time;
   $('#formNote').textContent=same?'목록과 알림의 시각이 같습니다. 서로 다르게 골라 주세요.':f.folder.value.trim()!==o.folder?`폴더 이름은 "${o.folder}"(으)로 넣습니다. 따옴표나 빗금은 쓸 수 없습니다.`:'';
   $('#zip').disabled=Boolean(same);
@@ -66,7 +69,7 @@ function update(){
   $('#noNotes').hidden=o.notes;
   const on=[];
   if(o.notes)on.push(`쪽지 전문 저장: ${o.start} 이후 쪽지를 한 건씩 Google 문서로 저장합니다.`);
-  if(o.files)on.push('첨부파일과 공문 저장: 받은 파일 폴더가 맞는지 먼저 확인하세요. 공문 폴더를 따로 고르면 그 폴더에 새로 넣는 파일도 올립니다.');
+  if(o.files)on.push(`첨부파일과 공문 저장: ${o.filesFrom||o.start} 이후 PC에 받은 파일을 올립니다. 받은 파일 폴더가 맞는지 먼저 확인하세요. 공문 폴더를 따로 고르면 그 폴더에 새로 넣는 파일도 올립니다.`);
   on.push('완료 여부 맞추기: PC와 Google 할 일의 완료 표시를 똑같이 맞춥니다.');
   if(o.list||o.alert)on.push(`캘린더 할 일 목록과 미완료 알림: ${[o.list&&`${o.days} ${o.list}에 목록`,o.alert&&`${o.days} ${o.alert}에 알림`].filter(Boolean).join(', ')}`);
   if(o.auto)on.push(`컴퓨터를 켤 때 자동 실행: 환경 설정 맨 아래의 "프로그램"에서 켭니다.${o.autoFrom?` 자동 실행 시작 날짜에 ${o.autoFrom}을 넣으세요.`:''} 쿨메신저도 켜져 있어야 새 쪽지가 PC에 저장됩니다.`);
@@ -76,7 +79,7 @@ function update(){
   for(const [p,pre] of cards)pre.textContent=p.text(o,ask);
   for(const [fn,pre] of stepPre)pre.textContent=fn(o);
   document.querySelectorAll('#pccode details[open]').forEach(d=>{if($('summary',d).textContent==='options.json')$('pre',d).textContent=pcText('options.json')});
-  try{const v={};for(const e of form.elements)if(e.name&&(e.type!=='radio'||e.checked)&&e.name!=='start')v[e.name]=e.type==='checkbox'?e.checked:e.value;localStorage.setItem(KEY,JSON.stringify(v))}catch{}
+  try{const v={};for(const e of form.elements)if(e.name&&(e.type!=='radio'||e.checked))v[e.name]=e.type==='checkbox'?e.checked:e.value;localStorage.setItem(KEY,JSON.stringify(v))}catch{}
 }
 form.addEventListener('input',update);form.addEventListener('submit',e=>e.preventDefault());
 document.querySelectorAll('[name=mode]').forEach(r=>r.addEventListener('change',update));

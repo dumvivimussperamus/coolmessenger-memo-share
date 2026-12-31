@@ -21,13 +21,11 @@ from pathlib import Path
 
 from . import google_api, storage
 from .completion import file_names
-from .config import OPTIONS, open_source_db
+from .config import OPTIONS, get_start_dates, open_source_db
 from .extractor import compact, message_text
 from .google_api import GoogleError
 
 KST = timezone(timedelta(hours=9))
-START = datetime.fromisoformat(OPTIONS["start_date"]).replace(tzinfo=KST)  # 이 날짜부터 저장한다.
-START_TEXT = START.strftime("%Y/%m/%d")
 ROOT_NAME = OPTIONS["folder_name"]
 FILES_URL = "https://www.googleapis.com/drive/v3/files"
 UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
@@ -41,6 +39,15 @@ QUIET_SECONDS = 60  # 이 시간 동안 바뀌지 않은 파일만 올린다.
 DESCRIPTION_LIMIT = 4000  # 공식 문서에 한도가 없어 넉넉히 작게 잡는다.
 HOLD_SECONDS = 600  # 첨부가 곧 올라갈 쪽지를 기다리는 최대 시간
 KINDS = {"received": "첨부파일", "docs": "공문"}
+
+
+def note_start():
+    """이 날짜부터 주고받은 쪽지를 저장한다. 환경 설정에서 바꿀 수 있어 쓸 때마다 읽는다."""
+    return datetime.combine(get_start_dates()[0], datetime.min.time(), KST)
+
+
+def file_start():
+    return datetime.combine(get_start_dates()[1], datetime.min.time(), KST)
 
 
 class FolderGone(GoogleError):
@@ -176,7 +183,8 @@ def _attached(value):
     return [(name, sizes[i] if i < len(sizes) else "") for i, name in enumerate(names)]
 
 
-def notes_since(source_db, start=START_TEXT):
+def notes_since(source_db):
+    start = note_start().strftime("%Y/%m/%d")
     notes = []
     with closing(open_source_db(source_db)) as con:
         for table, day, person in (("tbl_recv", "ReceiveDate", "Sender"), ("tbl_send", "SendDate", "Receiver")):
@@ -191,7 +199,16 @@ def notes_since(source_db, start=START_TEXT):
     return notes
 
 
-def older_count(source_db, start=START_TEXT):
+def oldest_day(source_db):
+    """이 PC의 쪽지 파일에 남아 있는 가장 오래된 쪽지의 날짜. 없으면 빈 글자."""
+    with closing(open_source_db(source_db)) as con:
+        days = [con.execute(f"SELECT MIN({day}) FROM {table} WHERE {day} LIKE '20%' AND (DeletedDate IS NULL OR DeletedDate = '')").fetchone()[0]
+                for table, day in (("tbl_recv", "ReceiveDate"), ("tbl_send", "SendDate"))]
+    return min((day[:10].replace("/", "-") for day in days if day), default="")
+
+
+def older_count(source_db):
+    start = note_start().strftime("%Y/%m/%d")
     with closing(open_source_db(source_db)) as con:
         return sum(con.execute(f"SELECT COUNT(*) FROM {table} WHERE {day} < ?", (start,)).fetchone()[0]
                    for table, day in (("tbl_recv", "ReceiveDate"), ("tbl_send", "SendDate")))
@@ -231,17 +248,22 @@ def _choose(files, when):
     return files[i] if second - best >= 600 and second >= best * 3 else None
 
 
-def attachments(note, index, waiting=(), checked=True):
-    """쪽지의 첨부마다 {"name", "id", "url", "mark"}. checked가 아니면 파일 저장이 꺼져 있어 없다고 말할 수 없다."""
-    result = []
+def attachments(note, index, waiting=(), checked=True, since=None):
+    """쪽지의 첨부마다 {"name", "id", "url", "mark"}. checked가 아니면 파일 저장이 꺼져 있어 없다고 말할 수 없다.
+
+    since는 첨부파일 시작 날짜. 그보다 먼저 받은 것은 PC에 있어도 올리지 않는다.
+    """
+    when, result = _instant(note), []
     for name, size in note["files"]:
         key = (_plain_name(name), size)
         same = index.get(key, {})
-        file = _choose(same, _instant(note)) if same else None
+        file = _choose(same, when) if same else None
         if file or not checked:
             mark = ""
         elif key in waiting:
             mark = " (올리는 중)"
+        elif not same and since and when and when < since:
+            mark = " (저장하지 않음)"
         else:
             mark = " (같은 이름의 파일이 여러 개)" if same else " (PC에 없음)"
         result.append({"name": name, "id": file["id"] if file else "", "url": file["url"] if file else "", "mark": mark})
@@ -395,20 +417,20 @@ def remember_existing(folder):
 def new_files(folder, kind):
     """아직 올리지 않은 새 파일. 이름으로 거르지 않는다.
 
-    받은 파일은 이 PC에 생긴 때가 START 이후인 것이다. 공문 폴더는 옮겨 넣으면 옛 생성 시각이 남으므로,
+    받은 파일은 이 PC에 생긴 때가 첨부파일 시작 날짜 이후인 것이다. 최근 것부터 돌려준다. 공문 폴더는 옮겨 넣으면 옛 생성 시각이 남으므로,
     폴더를 고를 때 없던 파일도 새 파일로 본다.
     """
     if not folder or not os.path.isdir(_long(folder)):
         return []
     known, baseline = storage.known_files(), storage.baseline() if kind == "docs" else set()
-    result = []
+    result, start = [], file_start().timestamp()
     for path, stat in _walk(folder):
         stamp = _stamp(stat)
-        fresh = _born(stat) >= START.timestamp()
+        fresh = _born(stat) >= start
         if (fresh or kind == "docs") and stamp not in baseline and known.get(path) != stamp:
             result.append({"path": path, "name": os.path.basename(path), "size": stat.st_size, "stamp": stamp,
                            "born": _born(stat), "kind": kind})
-    return result
+    return sorted(result, key=lambda item: item["born"], reverse=True)
 
 
 def _being_written(path):
@@ -487,7 +509,7 @@ def upload_file(item, notes, folders):
             extra = {}
             if note:
                 extra["description"] = f"쪽지: {note['title']}\n보낸 사람: {note['person']}\n받은 때: {note['when']}"
-            month = datetime.fromtimestamp(max(item["born"], START.timestamp()), KST).strftime("%Y-%m")
+            month = datetime.fromtimestamp(max(item["born"], file_start().timestamp()), KST).strftime("%Y-%m")
             metadata = _metadata(item["name"], key, folders.month(item["kind"], month), **extra)
             mime = mimetypes.guess_type(item["name"])[0] or "application/octet-stream"
             with open(item["path"], "rb") as stream:

@@ -11,9 +11,10 @@ open    미완료: 관련 답이 없다.
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 
-from .config import open_source_db
+from .config import MAX_DAYS, open_source_db
 from .extractor import (
     BOILERPLATE_RE, COURTESY_RE, GREETING_RE, QUESTION_RE, REQUEST_RE, URL_RE,
     Message, compact, extract_candidates, extract_undated, message_text, own_text,
@@ -121,6 +122,7 @@ def make_reply(key, sent_date, receiver_key, title, body, file_path=""):
                  file_names(file_path), quoted_at(body))
 
 
+@lru_cache(maxsize=50_000)
 def _moment(value):
     try:
         return datetime.strptime(value[:19], "%Y/%m/%d %H:%M:%S")
@@ -141,6 +143,7 @@ def _overlap(left, right):
     return {a for a in left for b in right if a == b or (min(len(a), len(b)) >= 3 and (a in b or b in a))}
 
 
+@lru_cache(maxsize=50_000)
 def request_lines(message):
     """부탁·마감·질문이 들어 있는 줄. 인사와 상투적인 문구는 뺀다."""
     text = COURTESY_RE.sub(" ", URL_RE.sub(" ", own_text(message)))
@@ -257,11 +260,18 @@ def assess(request, replies):
     }
 
 
+@lru_cache(maxsize=50_000)
+def _dated(message):
+    """읽기만 하는 extract_candidates. 같은 쪽지를 다시 풀지 않는다."""
+    return extract_candidates(message)
+
+
+@lru_cache(maxsize=50_000)
 def task_ids(message):
     """이 쪽지가 할 일이면 후보 id 목록, 단순 일정 안내나 잡담이면 빈 목록."""
     if message.source_table != "tbl_recv":
         return []
-    dated = extract_candidates(message)
+    dated = _dated(message)
     if dated:
         return [item["id"] for item in dated] if request_lines(message) else []
     undated = extract_undated(message)
@@ -270,7 +280,7 @@ def task_ids(message):
 
 def read_exchange(source_db: Path, days=60):
     """(받은 쪽지, 보낸 쪽지). DB는 읽기 전용으로만 연다."""
-    cutoff = (datetime.now() - timedelta(days=max(1, min(days, 365)))).strftime("%Y/%m/%d")
+    cutoff = (datetime.now() - timedelta(days=max(1, min(days, MAX_DAYS)))).strftime("%Y/%m/%d")
     con = open_source_db(source_db)
     alive = "(DeletedDate IS NULL OR DeletedDate = '')"
     requests = [
@@ -308,7 +318,7 @@ def build_tasks(source_db: Path, days=60):
         if not ids:
             continue
         result = assess(request, by_receiver.get(request.sender_key, []))
-        dated = extract_candidates(message)
+        dated = _dated(message)
         reply = by_key.get(result["sent_key"])
         lines = [line for line, _ in request_lines(message)]
         tasks.append({

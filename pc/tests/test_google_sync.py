@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from coolmemo_app import config, drive_sync, google_api, google_calendar, server, storage, sync, task_sync
-from coolmemo_app.drive_sync import KST, START
+from coolmemo_app.drive_sync import KST
 from tests.fake_google import FakeGoogle, error
 
 # 지어낸 쪽지와 가짜 Google만 쓴다. 진짜 네트워크를 부르면 바로 실패한다.
@@ -77,7 +77,7 @@ class GoogleCase(unittest.TestCase):
 
     def born_after_start(self):
         """파일이 생긴 때를 바꿀 수 없으니 기준 날짜를 옮긴다."""
-        patcher = mock.patch.object(drive_sync, "START", datetime(2020, 1, 1, tzinfo=KST))
+        patcher = mock.patch.object(drive_sync, "file_start", lambda: datetime(2020, 1, 1, tzinfo=KST))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -193,6 +193,67 @@ class NoteTests(GoogleCase):
         self.assertEqual(1, self.google.count("POST", "uploadType=multipart"))
 
 
+class StartDateTests(GoogleCase):
+    def names(self):
+        return sorted(item["name"][:10] for item in self.google.files.values() if item.get("mimeType") == drive_sync.DOC_MIME)
+
+    def test_earlier_date_needs_a_new_preview_then_adds_old_notes(self):
+        self.turn_on("notes", "files", "tasks")
+        self.run_sync()
+        shown = sync.preview()
+        sync.set_start_dates({"start_date": "2025-01-01"})
+        self.assertEqual([False, False, True], [sync.settings()[name] for name in ("notes", "files", "tasks")])
+        with self.assertRaises(ValueError):
+            sync.enable("notes", True, shown["id"])
+        shown = sync.preview()
+        self.assertEqual((1, 0), (shown["notes"]["count"], shown["notes"]["older"]))
+        sync.enable("notes", True, shown["id"])
+        self.run_sync()
+        self.assertEqual(["2026-12-31", "2027-01-01", "2027-01-03"], self.names())
+        self.assertEqual(1, len(self.google.named("2026-12")))
+
+    def test_later_date_keeps_running(self):
+        self.turn_on("notes", "files")
+        sync.set_start_dates({"start_date": "2027-01-03"})
+        self.assertTrue(sync.settings()["notes"] and sync.settings()["files"])
+        self.run_sync()
+        self.assertEqual(["2027-01-03"], self.names())
+
+    def test_files_may_start_later_than_notes(self):
+        sync.set_start_dates({"start_date": "2025-01-01", "files_start_date": "2027-01-02"})
+        self.turn_on("notes", "files")
+        self.run_sync()
+        doc = next(item for item in self.google.files.values() if "받음" in item["name"] and "계획서" in item["name"])
+        self.assertIn("계획서.hwp (저장하지 않음)", doc["data"])
+        status = sync.status()
+        self.assertEqual(("2025-01-01", "2027-01-02", False, "2026-12-31"),
+                         tuple(status[name] for name in ("start_date", "files_start_date", "files_start_same", "oldest")))
+        sync.set_start_dates({"files_start_date": ""})
+        self.assertEqual(["2025-01-01"] * 2, [day.isoformat() for day in config.get_start_dates()])
+        self.assertFalse(sync.settings()["files"])
+        self.assertTrue(sync.settings()["notes"])
+
+    def test_bad_dates_are_refused(self):
+        for bad in ({"start_date": ""}, {"start_date": "1월"}, {"start_date": None}, {"files_start_date": "0001-01-01"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                sync.set_start_dates(bad)
+        self.assertEqual("2027-01-01", config.get_start_dates()[0].isoformat())
+
+    def test_long_backlog_continues_newest_first(self):
+        self.turn_on("notes")
+        with mock.patch.object(sync, "ROUND_SECONDS", 0):
+            self.assertEqual((1, 1), (lambda c: (c["notes"], c["left"]))(self.run_sync()))
+            self.assertEqual(["2027-01-03"], self.names())
+            self.assertNotIn("left", {k: v for k, v in self.run_sync().items() if v})
+        self.assertEqual(["2027-01-01", "2027-01-03"], self.names())
+
+    def test_drive_trouble_does_not_stop_the_rest(self):
+        self.turn_on("notes", "alerts")
+        self.google.faults.append(("POST", "uploadType=multipart", error(403, "storageQuotaExceeded")))
+        self.assertIn("alerts", self.run_sync())
+        self.assertIn("저장 공간", sync.STATE["error"])
+
+
 class FileTests(GoogleCase):
     def test_waits_then_uploads_and_links_note(self):
         self.born_after_start()
@@ -221,7 +282,7 @@ class FileTests(GoogleCase):
     def test_old_received_files_are_left_alone(self):
         self.put(self.received, "가.hwp")
         self.turn_on("files")
-        with mock.patch.object(drive_sync, "START", datetime(2100, 1, 1, tzinfo=KST)):
+        with mock.patch.object(drive_sync, "file_start", lambda: datetime(2100, 1, 1, tzinfo=KST)):
             self.run_sync()
             self.assertEqual({"notes": 0, "files": 0, "waiting": 0, "failed": 0}, self.run_sync())
 
@@ -229,7 +290,7 @@ class FileTests(GoogleCase):
         self.put(self.docs, "있던 것.pdf", b"old")
         sync.set_folder("docs", self.docs)
         self.put(self.docs, "옮겨 온 것.pdf", b"moved")
-        with mock.patch.object(drive_sync, "START", datetime(2100, 1, 1, tzinfo=KST)):
+        with mock.patch.object(drive_sync, "file_start", lambda: datetime(2100, 1, 1, tzinfo=KST)):
             self.assertEqual(["옮겨 온 것.pdf"], [item["name"] for item in drive_sync.new_files(str(self.docs), "docs")])
 
     @unittest.skipUnless(os.name == "nt", "Windows 전용")

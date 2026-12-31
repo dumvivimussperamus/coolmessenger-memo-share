@@ -29,6 +29,7 @@ h1{font-size:28px;line-height:1.1;margin:0;flex:1}
 #find button{font-weight:700;color:#b83a25}
 nav{display:flex;flex-wrap:wrap;gap:0 6px;padding:6px 10px;border-bottom:1px solid var(--line)}
 nav button{font-size:15px;border-bottom:3px solid transparent;color:var(--sub)}
+nav select{min-height:44px;font-size:max(16px,.9em);border:0;background:none;color:var(--key);font-weight:700;padding:0 6px}nav option{background:var(--bg);color:var(--ink)}
 nav button[aria-pressed=true]{color:var(--key);border-color:var(--key);font-weight:700}
 #state{padding:10px 16px;font-size:15px;color:var(--sub);margin:0}
 .msg{padding:28px 20px;max-width:34em}
@@ -68,7 +69,7 @@ dt{color:var(--sub)}dd{margin:0}
 <section id="list" aria-label="쪽지 목록">
 <header><div class="top"><h1>쪽지함</h1><button id="size" aria-label="글씨 크기 바꾸기">글씨 보통</button><button id="reload">새로고침</button></div>
 <form id="find" role="search"><input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="내용, 보낸 사람, 파일 이름" aria-label="쪽지 검색"><button>검색</button></form></header>
-<nav aria-label="보기"><button data-k="all" aria-pressed="true">전체</button><button data-k="in" aria-pressed="false">받은 쪽지</button><button data-k="out" aria-pressed="false">보낸 쪽지</button><button data-k="file" aria-pressed="false">첨부 있음</button></nav>
+<nav aria-label="보기"><button data-k="all" aria-pressed="true">전체</button><button data-k="in" aria-pressed="false">받은 쪽지</button><button data-k="out" aria-pressed="false">보낸 쪽지</button><button data-k="file" aria-pressed="false">첨부 있음</button><select id="month" aria-label="달 고르기" hidden><option value="">모든 달</option></select></nav>
 <p id="sample" class="sample" hidden>지어낸 예시입니다. 실제 쪽지가 아닙니다.</p>
 <p id="state" role="status">쪽지를 불러오는 중입니다.</p>
 <div id="rows"></div><button id="more" hidden>이전 쪽지 더 보기</button>
@@ -107,7 +108,7 @@ function fromText(n,text){
     if(/사람$/.test(h[1]))m.who=h[2]||m.who;
     else if(/때$/.test(h[1])){const d=h[2].match(/(\d{4})\D(\d\d)\D(\d\d)\D+(\d\d:\d\d)/);if(d)m.key=`${d[1]}-${d[2]}-${d[3]} ${d[4]}`}
     else for(const p of h[2].split(/\s*,\s*/)){
-      const w=p.match(/^(.*?)\s*\((PC에 없음|올리는 중|같은 이름의 파일이 여러 개)\)$/),name=w?w[1]:p,old=m.files.find(f=>f.name===name);
+      const w=p.match(/^(.*?)\s*\((PC에 없음|올리는 중|저장하지 않음|같은 이름의 파일이 여러 개)\)$/),name=w?w[1]:p,old=m.files.find(f=>f.name===name);
       if(old)old.why=w?w[2]:'';else if(name&&!m.files.some(f=>f.name.includes(name)))m.files.push({name,url:'',why:w?w[2]:''});
     }
   }
@@ -125,7 +126,7 @@ const SAMPLE=[
   x.n.body=body;x.full=true;return x;
 });
 
-let items=[],next='',kind='all',query='',sample=false,run=0,last=0,open=null,scroll=0;
+let items=[],next='',kind='all',query='',month='',sample=false,run=0,last=0,open=null,scroll=0;
 const seen=new Set(store.get('seen',[]));
 const SIZES=[['작게',15],['보통',17],['크게',20],['아주 크게',24]];let size=store.get('size',FIRST_SIZE);
 const setSize=()=>{const s=SIZES[size]||SIZES[size=1];document.documentElement.style.setProperty('--fs',s[1]+'px');$('size').textContent='글씨 '+s[0]};
@@ -152,11 +153,11 @@ async function load(more){
   const me=++run;$('more').disabled=true;
   if(!more)say(query?`"${query}" 찾는 중입니다.`:'쪽지를 불러오는 중입니다.');
   try{
-    const r=await call('listNotes',{kind,query,page:more?next:''});
+    const r=await call('listNotes',{kind,query,month,page:more?next:''});
     if(me!==run)return;
     const old=new Map(items.map(x=>[x.id,x])),m=new Map(more?old:[]);
     for(const f of r.notes)if(TITLE.test(f.name))m.set(f.id,fromList(f));
-    items=[...m.values()];next=r.next;last=Date.now();draw();
+    items=[...m.values()];next=r.next;fillMonths(r.months||[]);last=Date.now();draw();
   }catch(e){
     if(me!==run)return;console.error(e);
     const p=problem(e);
@@ -164,7 +165,11 @@ async function load(more){
     else{next='';say();$('more').hidden=true;$('rows').replaceChildren(notice(p,btn('다시 시도',()=>load()),btn('예시 보기',()=>demo(true))))}
   }finally{if(me===run)$('more').disabled=false}
 }
-function demo(on){sample=on;$('sample').hidden=!on;items=on?SAMPLE:[];next='';on?draw():load()}
+function fillMonths(names){
+  const s=$('month');s.hidden=names.length<2;
+  s.replaceChildren(new Option('모든 달',''),...names.map(n=>new Option(`${n.slice(0,4)}년 ${Number(n.slice(5))}월`,n)));s.value=names.includes(month)?month:month='';
+}
+function demo(on){if(on){month='';$('month').hidden=true}sample=on;$('sample').hidden=!on;items=on?SAMPLE:[];next='';on?draw():load()}
 function visible(){
   const q=query.toLowerCase();
   return items.filter(({n})=>(kind==='all'||kind===n.dir||(kind==='file'&&n.files.length))&&(!sample||!q||[n.title,n.who,n.body,...n.files.map(f=>f.name)].join(' ').toLowerCase().includes(q)))
@@ -183,7 +188,7 @@ function draw(){
   }
   $('more').hidden=!next;
   if(!v.length){
-    if(kind==='all'&&!query)out.push(notice(['아직 저장된 쪽지가 없습니다','PC의 "메모 일정함"이 켜져 있으면 받고 보낸 쪽지가 5분마다 여기에 올라옵니다.'],btn('예시 보기',()=>demo(true))));
+    if(kind==='all'&&!query&&!month)out.push(notice(['아직 저장된 쪽지가 없습니다','PC의 "메모 일정함"이 켜져 있으면 받고 보낸 쪽지가 5분마다 여기에 올라옵니다.'],btn('예시 보기',()=>demo(true))));
     else out.push(notice(['맞는 쪽지가 없습니다',next?'아래의 "이전 쪽지 더 보기"를 눌러 더 찾아보세요.':'다른 낱말로 찾거나 전체를 눌러 보세요. 방금 올라온 쪽지는 검색에 잡히기까지 잠시 걸릴 수 있습니다.']));
   }
   if(sample)out.push(el('div',{className:'msg'},btn('예시 닫기',()=>demo(false))));
@@ -203,7 +208,7 @@ function paint(x,wait){
   if(n.files.length){
     const f=el('div',{className:'files'},el('h4',{textContent:`첨부파일 ${n.files.length}개`}));
     for(const z of n.files){
-      const why={'PC에 없음':'PC에 내려받지 않은 파일','올리는 중':'드라이브에 올리는 중','같은 이름의 파일이 여러 개':'같은 이름의 파일이 여러 개'}[z.why]||'아직 드라이브에 없음';
+      const why={'PC에 없음':'PC에 내려받지 않은 파일','올리는 중':'드라이브에 올리는 중','저장하지 않음':'저장 시작 날짜보다 먼저 받은 파일','같은 이름의 파일이 여러 개':'같은 이름의 파일이 여러 개'}[z.why]||'아직 드라이브에 없음';
       f.append(z.url?el('a',{href:z.url,target:'_blank',rel:'noopener'},el('span',{textContent:z.name}),el('span',{textContent:'열기'}))
         :el('p',{},el('span',{textContent:z.name}),el('span',{textContent:why})));
     }
@@ -230,6 +235,7 @@ if(script&&script.history)script.history.setChangeHandler(e=>{if(!(e.state&&e.st
 $('find').onsubmit=e=>{e.preventDefault();query=$('q').value.trim();$('q').blur();if(!sample)items=[];load()};
 $('q').oninput=()=>{if(!$('q').value&&query){query='';if(!sample)items=[];load()}};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{kind=b.dataset.k;document.querySelectorAll('nav button').forEach(o=>o.setAttribute('aria-pressed',o===b));if(!sample)items=[];load()});
+$('month').onchange=()=>{month=$('month').value;items=[];load()};
 $('reload').onclick=()=>load();$('more').onclick=()=>load(true);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!sample&&!open&&last&&Date.now()-last>300000)load()});
 load();

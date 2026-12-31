@@ -12,6 +12,7 @@ const FOLDER_NAME = '업무 알림';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const DOC_MIME = 'application/vnd.google-apps.document';
 const PAGE_SIZE = 50;
+const MONTHS_AT_ONCE = 24; // 달별 폴더가 많으면 최근 달부터 이만큼씩 나눠 찾습니다.
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('index')
@@ -30,14 +31,30 @@ function checkConnection() {
 
 /**
  * 쪽지 목록. 화면에서 부릅니다.
- * request: { kind: 'all' | 'in' | 'out' | 'file', query: 찾을 말, page: 다음 쪽 표시 }
+ * request: { kind: 'all' | 'in' | 'out' | 'file', query: 찾을 말, month: '2025-03' 또는 '', page: 다음 쪽 표시 }
  */
 function listNotes(request) {
-  const { kind = 'all', query = '', page = '' } = request || {};
-  const months = monthFolders_();
-  if (!months.length) return { notes: [], next: '' };
+  const { kind = 'all', query = '', month = '', page = '' } = request || {};
+  const all = monthFolders_();
+  const months = month ? all.filter((folder) => folder.name === month) : all;
+  const names = all.map((folder) => folder.name);
 
-  const word = String(query).trim().slice(0, 100);
+  // page는 "몇 번째 묶음|드라이브의 다음 쪽 표시"입니다. 빈 묶음은 건너뜁니다.
+  const mark = String(page).match(/^(\d+)\|([\s\S]*)$/);
+  let part = mark ? Number(mark[1]) : 0;
+  let token = mark ? mark[2] : '';
+  while (part * MONTHS_AT_ONCE < months.length) {
+    const ids = months.slice(part * MONTHS_AT_ONCE, (part + 1) * MONTHS_AT_ONCE).map((folder) => folder.id);
+    const found = findNotes_(ids, kind, String(query).trim().slice(0, 100), token);
+    token = found.next;
+    if (!token) part += 1;
+    const next = token || part * MONTHS_AT_ONCE < months.length ? `${part}|${token}` : '';
+    if (found.notes.length || !next) return { notes: found.notes, next, months: names };
+  }
+  return { notes: [], next: '', months: names };
+}
+
+function findNotes_(months, kind, word, page) {
   const q = [
     `(${months.map((id) => `'${id}' in parents`).join(' or ')})`,
     `mimeType = '${DOC_MIME}'`,
@@ -71,7 +88,7 @@ function readNote(id) {
   if (!/^[\w-]{10,}$/.test(String(id))) throw new Error('BAD_ID');
   const file = Drive.Files.get(id, { fields: 'mimeType, parents, trashed' });
   const months = monthFolders_();
-  if (file.trashed || file.mimeType !== DOC_MIME || !(file.parents || []).some((parent) => months.includes(parent))) {
+  if (file.trashed || file.mimeType !== DOC_MIME || !(file.parents || []).some((parent) => months.some((folder) => folder.id === parent))) {
     throw new Error('NOT_A_NOTE');
   }
   const response = UrlFetchApp.fetch(
@@ -81,10 +98,10 @@ function readNote(id) {
   return response.getContentText('UTF-8');
 }
 
-/** "업무 알림 / 쪽지 / 2027-01" 같은 달별 폴더의 id. 최근 달부터 놓습니다. */
+/** "업무 알림 / 쪽지 / 2027-01" 같은 달별 폴더 [{ id, name }]. 최근 달부터 놓습니다. */
 function monthFolders_() {
   const cache = CacheService.getUserCache();
-  const key = `months-${FOLDER_NAME}`;
+  const key = `months2-${FOLDER_NAME}`;
   const saved = cache.get(key);
   if (saved) return JSON.parse(saved);
 
@@ -96,10 +113,10 @@ function monthFolders_() {
       months.push(...folders_(`'${notes.id}' in parents`));
     });
   });
-  const ids = months.filter((folder) => /^\d{4}-\d{2}$/.test(folder.name))
-    .sort((a, b) => b.name.localeCompare(a.name)).slice(0, 36).map((folder) => folder.id);
-  if (ids.length) cache.put(key, JSON.stringify(ids), 600);
-  return ids;
+  const found = months.filter((folder) => /^\d{4}-\d{2}$/.test(folder.name))
+    .sort((a, b) => b.name.localeCompare(a.name)).map((folder) => ({ id: folder.id, name: folder.name }));
+  if (found.length) cache.put(key, JSON.stringify(found), 600);
+  return found;
 }
 
 function folders_(condition) {

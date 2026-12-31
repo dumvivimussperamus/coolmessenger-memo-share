@@ -3,9 +3,10 @@
 import logging
 import os
 import secrets
+import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from . import config, drive_sync, google_api, storage, task_sync
 from .completion import build_tasks
@@ -15,6 +16,7 @@ from .google_api import DRIVE_SCOPE, TASKS_SCOPE, GoogleError
 
 FEATURES = {"notes": DRIVE_SCOPE, "files": DRIVE_SCOPE, "tasks": TASKS_SCOPE, "alerts": EVENTS_SCOPE}
 INTERVAL = 300
+ROUND_SECONDS = 240  # 한 번에 파일과 쪽지를 각각 이만큼만 올리고, 할 일과 알림을 맞춘 뒤 이어서 한다.
 STATE = {"running": False, "last": 0, "error": "", "counts": {}}
 _LOCK = threading.Lock()
 _WAKE = threading.Event()
@@ -65,6 +67,28 @@ def set_alert_options(changes):
     kick()
 
 
+def set_start_dates(changes):
+    """저장 시작 날짜. files_start_date가 빈 글자이면 쪽지와 같은 날짜를 쓴다.
+
+    날짜를 앞당기면 올라갈 양이 늘어나므로 그 기능을 끄고 다시 미리보고 켜게 한다. 이미 올라간 것은 그대로 둔다.
+    """
+    before, new = config.get_start_dates(), {}
+    for name in ("start_date", "files_start_date"):
+        if name not in changes:
+            continue
+        try:
+            value = changes[name]
+            new[name] = "" if name == "files_start_date" and value == "" else date.fromisoformat(value).isoformat()
+        except (TypeError, ValueError):
+            raise ValueError("시작 날짜를 다시 골라 주세요.") from None
+        if new[name] and not "2000-01-01" <= new[name] <= "2100-01-01":
+            raise ValueError("시작 날짜를 다시 골라 주세요.")
+    _save(**new)
+    after = config.get_start_dates()
+    _save(**{name: False for name, old, now in zip(("notes", "files"), before, after) if now < old})
+    _PREVIEW["id"] = ""
+
+
 def set_folder(kind, path):
     path = os.path.abspath(str(path or ""))
     if kind not in drive_sync.KINDS or not path or not os.path.isdir(path):
@@ -95,7 +119,7 @@ def _linked_tasks():
     oldest = min((row["ref"].rsplit("-", 1)[1][:8] for row in rows.values()), default="")
     days = 60
     if oldest:
-        days = max(days, min(365, (datetime.now() - datetime.strptime(oldest, "%Y%m%d")).days + 2))
+        days = max(days, min(config.MAX_DAYS, (datetime.now() - datetime.strptime(oldest, "%Y%m%d")).days + 2))
     return rows, local_tasks(days)
 
 
@@ -159,7 +183,13 @@ def enable(feature, on, preview_id=""):
 
 
 def status():
-    return {**settings(), "root_name": drive_sync.ROOT_NAME, "start_date": drive_sync.START.date().isoformat(), **{f"can_{name}": granted(scope) for name, scope in FEATURES.items()}, "state": dict(STATE)}
+    starts, source = config.get_start_dates(), config.get_source_db()
+    try:
+        oldest = drive_sync.oldest_day(source) if source else ""
+    except sqlite3.Error:
+        oldest = ""
+    return {**settings(), "root_name": drive_sync.ROOT_NAME, "start_date": starts[0].isoformat(), "files_start_date": starts[1].isoformat(), "oldest": oldest,
+            "files_start_same": not config.load_settings().get("sync", {}).get("files_start_date", config.OPTIONS["files_start_date"]), **{f"can_{name}": granted(scope) for name, scope in FEATURES.items()}, "state": dict(STATE)}
 
 
 def run_once(now=None):
@@ -169,14 +199,20 @@ def run_once(now=None):
         return False
     counts = {"notes": 0, "files": 0, "waiting": 0, "failed": 0}
     STATE.update(running=True, error="", counts=counts)
+    folders, since = drive_sync.Folders(), drive_sync.file_start()
+    notes, left, index, waiting, hold = [], [], {}, set(), set()
 
     def on(name):
         # 실행하는 도중에 껐으면 남은 것을 올리지 않는다.
         return options[name] and settings()[name]
 
     def each(name, items, action):
-        for item in items:
+        end = time.monotonic() + ROUND_SECONDS
+        for i, item in enumerate(items):
             if not on(name):
+                return
+            if i and time.monotonic() >= end:  # 오래된 것이 많을 때 할 일과 알림이 몇 시간씩 밀리지 않게 한다.
+                counts["left"] = counts.get("left", 0) + len(items) - i
                 return
             try:
                 action(item)
@@ -195,7 +231,7 @@ def run_once(now=None):
         left.remove(item)
 
     def links(note):
-        return drive_sync.attachments(note, index, waiting, checked=options["files"])
+        return drive_sync.attachments(note, index, waiting, checked=options["files"], since=since)
 
     def add_note(note):
         if drive_sync.must_hold(note, hold):
@@ -212,33 +248,47 @@ def run_once(now=None):
         elif result == "edited":
             logging.info("note document was edited by the user; left as it is")
 
-    try:
-        source, folders = config.get_source_db(), drive_sync.Folders()
-        if (options["notes"] or options["files"]) and not (granted(DRIVE_SCOPE)):
+    def save_to_drive():
+        nonlocal notes, left, index, waiting, hold
+        if not (options["notes"] or options["files"]):
+            return
+        if not granted(DRIVE_SCOPE):
             raise google_api.NeedLogin()
-        notes = drive_sync.notes_since(source) if source and (options["notes"] or options["files"]) else []
+        source = config.get_source_db()
+        notes = drive_sync.notes_since(source) if source else []
         # 파일을 먼저 올려야 쪽지에 링크를 넣을 수 있다.
         left = [item for group in _files() for item in group] if on("files") else []
         each("files", list(left), add_file)
         if on("notes"):
             index, (waiting, hold) = drive_sync.file_index(), drive_sync.waiting_names(left)
             done = storage.drive_keys("note")
-            each("notes", [note for note in notes if f"note-{note['ref']}" not in done], add_note)
+            newest = sorted(notes, key=lambda note: note["when"], reverse=True)  # 최근 쪽지부터 볼 수 있게 한다.
+            each("notes", [note for note in newest if f"note-{note['ref']}" not in done], add_note)
             done, docs = storage.drive_keys("note"), storage.note_docs()
-            each("notes", [note for note in notes if f"note-{note['ref']}" in done
+            each("notes", [note for note in newest if f"note-{note['ref']}" in done
                            and drive_sync.needs_refresh(note, links(note), docs)], refresh)
             counts["edited"] = sum(doc["state"] == "edited" for doc in storage.note_docs().values())
+
+    def match_tasks():
         if on("tasks"):
             _, tasks = _linked_tasks()
             counts.update(task_sync.sync_status({key: task["status"] == "done" for key, task in tasks.items()}))
+
+    def write_alerts():
         if on("alerts"):
             counts.update(alerts=task_sync.sync_alerts(_alert_plan(now), config.get_calendar_id(), now, options["alert_time"], options["list_time"])["written"])
-    except GoogleError as error:
-        STATE["error"] = str(error)
-    except Exception as error:
-        # 쪽지 내용이 기록에 남지 않게 종류만 적는다.
-        logging.error("sync failed: %s", type(error).__name__)
-        STATE["error"] = f"동기화 중 문제가 생겼습니다 ({type(error).__name__})."
+
+    try:
+        # 오래 걸리는 저장은 마지막에 한다. 하나가 멈춰도 나머지는 한다.
+        for part in (match_tasks, write_alerts, save_to_drive):
+            try:
+                part()
+            except GoogleError as error:
+                STATE["error"] = STATE["error"] or str(error)
+            except Exception as error:
+                # 쪽지 내용이 기록에 남지 않게 종류만 적는다.
+                logging.error("sync failed: %s", type(error).__name__)
+                STATE["error"] = STATE["error"] or f"동기화 중 문제가 생겼습니다 ({type(error).__name__})."
     finally:
         STATE.update(running=False, last=time.time())
         _LOCK.release()
@@ -253,5 +303,9 @@ def loop():
     while True:
         run_once()
         # 쓰는 중이던 파일이 있으면 조용해질 때쯤 다시 본다.
-        _WAKE.wait(drive_sync.QUIET_SECONDS + 5 if STATE["counts"].get("waiting") else INTERVAL)
+        if STATE["counts"].get("left") and not STATE["error"]:
+            wait = 2  # 올릴 것이 남았으니 바로 이어서 한다.
+        else:
+            wait = drive_sync.QUIET_SECONDS + 5 if STATE["counts"].get("waiting") else INTERVAL
+        _WAKE.wait(wait)
         _WAKE.clear()

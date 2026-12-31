@@ -1,4 +1,6 @@
+const LIST_SIZE = 200;
 const state = {
+  shown: LIST_SIZE,
   token: "",
   bootstrap: null,
   items: [],
@@ -58,7 +60,8 @@ function showToast(message, timeout = 3200) {
 
 function formatDate(value) {
   const parsed = new Date(`${value}T00:00:00`);
-  return new Intl.DateTimeFormat("ko-KR", { month: "short", day: "numeric", weekday: "short" }).format(parsed);
+  const year = parsed.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
+  return new Intl.DateTimeFormat("ko-KR", { ...year, month: "short", day: "numeric", weekday: "short" }).format(parsed);
 }
 
 function formatMessageDate(item) {
@@ -138,7 +141,7 @@ function render() {
   $("emptySetupButton").classList.toggle("hidden", !noSource);
   refs.emptyState.classList.toggle("hidden", groups.length > 0);
   refs.candidateList.classList.toggle("hidden", groups.length === 0);
-  for (const group of groups) {
+  for (const group of groups.slice(0, state.shown)) {
     const item = group.items[0];
     const edit = editFor(item);
     const messageDate = messageDateParts(item);
@@ -194,6 +197,14 @@ function render() {
       renderReview();
     });
     refs.candidateList.appendChild(row);
+  }
+  if (groups.length > state.shown) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "icon-text-button secondary list-more";
+    more.textContent = `${Math.min(LIST_SIZE, groups.length - state.shown)}건 더 보기`;
+    more.addEventListener("click", () => { state.shown += LIST_SIZE; render(); });
+    refs.candidateList.appendChild(more);
   }
   updateActions();
 }
@@ -269,6 +280,7 @@ async function loadBootstrap() {
   refs.sourceStatus.classList.toggle("is-warn", !data.sourceExists);
   applyTheme(data.theme);
   applyLayout(data.ui);
+  applyPeriod(data.ui.period);
   $("autostartSwitch").checked = data.autostart === true;
   $("autostartFrom").value = data.autostartFrom || "";
   if (data.autostartFrom === undefined) showToast("새 버전이 준비되었습니다. 환경 설정에서 프로그램을 종료한 뒤 다시 열어 주세요.", 15000);
@@ -306,13 +318,13 @@ async function loadCandidates(force = false) {
   refs.candidateList.classList.add("hidden");
   refs.emptyState.classList.add("hidden");
   try {
-    const days = refs.periodSelect.value;
-    const data = await api(`/api/candidates?days=${days}&force=${force ? 1 : 0}`);
+    const data = await api(`/api/candidates?days=${periodDays()}&force=${force ? 1 : 0}`);
     state.items = data.items.sort((left, right) =>
       messageTimestamp(right) - messageTimestamp(left) || right.source_key - left.source_key
     );
     state.selected.clear();
     state.activeId = null;
+    state.shown = LIST_SIZE;
     refs.updatedAt.textContent = `${new Date(data.updated * 1000).toLocaleTimeString("ko-KR", {hour:"2-digit",minute:"2-digit"})} 확인`;
     render();
     renderReview();
@@ -345,7 +357,33 @@ refs.searchInput.addEventListener("input", render);
 refs.hidePast.addEventListener("change", render);
 refs.hideSynced.addEventListener("change", render);
 refs.hideDismissed.addEventListener("change", render);
-refs.periodSelect.addEventListener("change", () => loadCandidates(false));
+
+// ---- 메시지 범위 ----
+// 고른 값은 "60" 같은 날수나 "2025-01-01" 같은 시작 날짜로 서버에 저장한다.
+function periodDays() {
+  if (refs.periodSelect.value !== "custom") return Number(refs.periodSelect.value);
+  const [year, month, day] = $("periodFrom").value.split("-").map(Number);
+  const now = new Date();
+  return Math.max(1, Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(year, month - 1, day)) / 86400000));
+}
+function applyPeriod(period) {
+  const custom = period.includes("-");
+  refs.periodSelect.value = custom ? "custom" : period;
+  $("periodFromField").classList.toggle("hidden", !custom);
+  if (custom) $("periodFrom").value = period;
+}
+async function changePeriod() {
+  const custom = refs.periodSelect.value === "custom";
+  if (custom && !$("periodFrom").value) $("periodFrom").value = syncState.info?.start_date <= todayText() ? syncState.info.start_date : todayText();
+  const period = custom ? $("periodFrom").value : refs.periodSelect.value;
+  try {
+    applyPeriod((await api("/api/ui", { method: "POST", body: { period } })).period);
+    if (periodDays() > 180) showToast("오래된 메시지까지 읽고 있습니다. 많으면 잠시 걸립니다.", 6000);
+    await Promise.all([loadCandidates(false), loadTasks(false)]);
+  } catch (error) { showToast(error.message, 6000); }
+}
+refs.periodSelect.addEventListener("change", changePeriod);
+$("periodFrom").addEventListener("change", (event) => { if (event.target.value >= "2000") changePeriod(); });
 $("refreshButton").addEventListener("click", () => loadCandidates(true));
 refs.selectAll.addEventListener("change", () => {
   for (const item of filteredItems()) refs.selectAll.checked ? state.selected.add(item.id) : state.selected.delete(item.id);

@@ -4,10 +4,11 @@ import re
 import sqlite3
 import zlib
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .config import open_source_db
+from .config import MAX_DAYS, open_source_db
 
 
 KEYWORDS = (
@@ -157,6 +158,7 @@ def strip_quoted_history(value):
     return text[: match.start()].strip() if match else text
 
 
+@lru_cache(maxsize=50_000)  # 오래된 쪽지까지 볼 때 같은 글을 여러 번 풀지 않는다.
 def own_text(message):
     """인용된 이전 쪽지를 뺀, 이 쪽지에서 새로 쓴 제목과 본문."""
     title = TITLE_QUOTE_RE.sub("", compact(message.title)).strip()
@@ -518,7 +520,7 @@ def extract_undated(message):
 
 
 def read_messages(source_db: Path, days=90):
-    cutoff = (datetime.now() - timedelta(days=max(1, min(days, 365)))).strftime("%Y/%m/%d")
+    cutoff = (datetime.now() - timedelta(days=max(1, min(days, MAX_DAYS)))).strftime("%Y/%m/%d")
     con = open_source_db(source_db)
     con.row_factory = sqlite3.Row
     specs = (

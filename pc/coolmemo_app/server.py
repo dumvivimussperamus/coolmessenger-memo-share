@@ -365,6 +365,10 @@ class Handler(BaseHTTPRequestHandler):
                 sync.set_alert_options(data)
                 self._json(HTTPStatus.OK, sync.status())
                 return
+            if parsed.path == "/api/sync/start-dates":
+                sync.set_start_dates(data)
+                self._json(HTTPStatus.OK, sync.status())
+                return
             if parsed.path == "/api/ui":
                 self._json(HTTPStatus.OK, config.set_ui(data))
                 return
