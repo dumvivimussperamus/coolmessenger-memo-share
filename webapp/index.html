@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="coral"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>쪽지함</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--fs:17px;--line:light-dark(#eddcd4,#40302b);--on:light-dark(#2a1712,#fff);--sub:light-dark(#6b605d,#c4aea7);
+--bg:light-dark(#fff6ef,#1b1412);--ink:light-dark(#3b3433,#f8efec);--key:light-dark(#ad3a2a,#ff9f8c);--btn:light-dark(#b83f2e,#a8412e);--fill:light-dark(#e96b5a,#a8412e);--soft:light-dark(#fbe3de,#33211c)}
+:root[data-theme=forest]{--bg:light-dark(#f1f5e6,#121a16);--ink:light-dark(#2c5f50,#e8f2ea);--sub:light-dark(#47695d,#a9bfb2);--line:light-dark(#dbe5c4,#2d3b33);--key:light-dark(#51691a,#b9d67a);--btn:light-dark(#367060,#367060);--fill:light-dark(#a2c058,#285548);--on:light-dark(#1d2b10,#fff);--soft:light-dark(#e1ecc4,#1f2c25)}
+:root[data-theme=sky]{--bg:light-dark(#eef3fa,#11161d);--ink:light-dark(#2f4a6b,#e6edf7);--sub:light-dark(#4a617e,#a9b8cc);--line:light-dark(#d9e2f0,#2b3543);--key:light-dark(#446293,#a8c4f0);--btn:light-dark(#446293,#446293);--fill:light-dark(#a0b6d8,#38527d);--on:light-dark(#16263c,#fff);--soft:light-dark(#dce6f6,#1d2735)}
+:root[data-theme=dark]{color-scheme:dark;--bg:#121212;--ink:#ececec;--sub:#a3a3a3;--line:#343434;--key:#dcdcdc;--btn:#4a4a4a;--fill:#2b2b2b;--on:#fff;--soft:#242424}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:var(--fs)/1.6 "Nanum Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;overflow-x:clip;word-break:keep-all;overflow-wrap:anywhere}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border:0;background:none;padding:0 12px}
+:focus-visible{outline:3px solid var(--key);outline-offset:2px}
+[hidden]{display:none!important}
+#app{height:100%;display:grid;grid-template-columns:minmax(0,1fr)}
+#list,#note{height:100%;overflow-y:auto;overscroll-behavior:contain}
+header{background:var(--fill);color:var(--on);padding:14px 16px 12px;position:sticky;top:0;z-index:2}
+header :focus-visible{outline-color:var(--on)}
+.top{display:flex;align-items:center;gap:4px}
+h1{font-size:28px;line-height:1.1;margin:0;flex:1}
+.top button{font-weight:700;font-size:15px}
+#find{display:flex;margin-top:10px;background:#fff;color:#2a1712}
+#q{flex:1;outline-offset:-3px;border:0;background:none;padding:0 14px;min-height:46px;font-size:max(16px,var(--fs));border-radius:0;-webkit-appearance:none}
+#q::placeholder{color:#705a53}
+#find button{font-weight:700;color:#b83a25}
+nav{display:flex;flex-wrap:wrap;gap:0 6px;padding:6px 10px;border-bottom:1px solid var(--line)}
+nav button{font-size:15px;border-bottom:3px solid transparent;color:var(--sub)}
+nav button[aria-pressed=true]{color:var(--key);border-color:var(--key);font-weight:700}
+#state{padding:10px 16px;font-size:15px;color:var(--sub);margin:0}
+.msg{padding:28px 20px;max-width:34em}
+.msg h2{font-size:22px;line-height:1.3;margin:0 0 8px}.msg p{margin:0 0 14px}
+.go{background:var(--btn);color:#fff;font-weight:700;padding:0 18px}
+.go+.go{margin-left:8px}
+h3{margin:0;padding:16px 16px 4px;font-size:15px;color:var(--sub);font-weight:400}
+.row{display:block;width:100%;text-align:left;padding:12px 16px;border-bottom:1px solid var(--line)}
+.row[aria-current=true]{background:var(--soft)}
+.row div{display:flex;gap:10px;font-size:.88em;color:var(--sub)}
+.row div span:first-child{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:400;line-height:1.45}
+.row.new b{font-weight:700}.row.new div span:first-child{color:var(--key);font-weight:700}
+.row i{font-style:normal;color:var(--key);font-size:.85em}
+#more{display:block;margin:16px auto 32px;color:var(--key);font-weight:700}
+#note{display:none;background:var(--bg)}
+.reading #list{display:none}.reading #note{display:block}
+.bar{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;padding:4px}
+.bar button,.bar a{color:var(--key);font-weight:700;font-size:15px}
+.bar a{display:flex;align-items:center;min-height:44px;padding:0 12px;text-decoration:none}
+article{padding:20px 18px 64px;max-width:44em}
+article h2{font-size:1.45em;line-height:1.35;margin:0 0 12px}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 14px;margin:0 0 20px;font-size:.92em}
+dt{color:var(--sub)}dd{margin:0}
+.files{background:var(--soft);padding:14px 14px 6px;margin:0 0 22px}
+.files h4{margin:0 0 6px;font-size:.92em}
+.files a,.files p{display:flex;gap:12px;align-items:center;justify-content:space-between;min-height:48px;margin:0;padding:6px 0;border-top:1px solid var(--line);text-decoration:none;color:var(--ink)}
+.files a span:last-child{flex:none;color:var(--key);font-weight:700}
+.files p span:last-child{flex:none;color:var(--sub);font-size:.85em;max-width:45%}
+#text{white-space:pre-wrap}#text a{color:var(--key)}
+.sample{background:var(--soft);color:var(--key);padding:8px 16px;margin:0;font-size:15px;font-weight:400}
+.pick{display:grid;place-content:center;height:100%;color:var(--sub)}
+@media(min-width:900px){#app{grid-template-columns:minmax(320px,400px) minmax(0,1fr)}#list{border-right:1px solid var(--line)}.reading #list,#note{display:block}#back{visibility:hidden}article{padding:32px 48px}}
+#find,.files,.go{border-radius:10px}
+</style></head><body>
+<div id="app">
+<section id="list" aria-label="쪽지 목록">
+<header><div class="top"><h1>쪽지함</h1><button id="size" aria-label="글씨 크기 바꾸기">글씨 보통</button><button id="reload">새로고침</button></div>
+<form id="find" role="search"><input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="내용, 보낸 사람, 파일 이름" aria-label="쪽지 검색"><button>검색</button></form></header>
+<nav aria-label="보기"><button data-k="all" aria-pressed="true">전체</button><button data-k="in" aria-pressed="false">받은 쪽지</button><button data-k="out" aria-pressed="false">보낸 쪽지</button><button data-k="file" aria-pressed="false">첨부 있음</button></nav>
+<p id="sample" class="sample" hidden>지어낸 예시입니다. 실제 쪽지가 아닙니다.</p>
+<p id="state" role="status">쪽지를 불러오는 중입니다.</p>
+<div id="rows"></div><button id="more" hidden>이전 쪽지 더 보기</button>
+</section>
+<section id="note" aria-label="쪽지 내용"><p class="pick">쪽지를 고르면 여기에 내용이 나옵니다.</p></section>
+</div>
+<script>
+// 처음 글씨 크기: 0 작게, 1 보통, 2 크게, 3 아주 크게. 화면에서 바꾸면 그 값을 기억한다.
+const FIRST_SIZE=1;
+const $=i=>document.getElementById(i);
+const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const script=typeof google!=='undefined'&&google.script?google.script:null;
+
+// ---- 쪽지 읽기 ----
+// 문서 이름: "2027-01-05 받음 이름 - 제목"
+// 문서 내용: 제목, "받은 때:", "보낸 사람:", "첨부파일:", 가로줄(________), 본문
+const TITLE=/^(\d{4}-\d\d-\d\d) (받음|보냄) (.*?) - ([\s\S]*)$/;
+function fromList(f){
+  const t=f.name.match(TITLE),n={title:t[4],dir:t[2]==='보냄'?'out':'in',who:t[3],key:t[1],files:[],body:''};
+  try{
+    const d=JSON.parse(f.info);
+    if(d&&d.v===1){
+      const at=String(d.at||'').match(/^\d{4}-\d\d-(\d\d)T(\d\d:\d\d)/);if(at)n.key+=' '+at[2];
+      for(const x of d.files||[])if(x&&x.name)n.files.push({name:String(x.name),url:/^https:\/\//.test(x.url||'')?x.url:'',why:''});
+    }
+  }catch{}
+  return {id:f.id,url:f.url,n};
+}
+function fromText(n,text){
+  const lines=String(text||'').replace(/^\ufeff/,'').replace(/\r/g,'').replace(/\u00a0/g,' ').split('\n');
+  const cut=lines.findIndex(l=>/^\s*_{8,}\s*$/.test(l)),head=cut<0?[]:lines.slice(0,cut),m={...n,files:n.files.map(f=>({...f}))};
+  for(const l of head){
+    const h=l.trim().match(/^(받은 때|보낸 때|보낸 사람|받는 사람|첨부파일)\s*:\s*(.*)$/);
+    if(!h)continue;
+    if(/사람$/.test(h[1]))m.who=h[2]||m.who;
+    else if(/때$/.test(h[1])){const d=h[2].match(/(\d{4})\D(\d\d)\D(\d\d)\D+(\d\d:\d\d)/);if(d)m.key=`${d[1]}-${d[2]}-${d[3]} ${d[4]}`}
+    else for(const p of h[2].split(/\s*,\s*/)){
+      const w=p.match(/^(.*?)\s*\((PC에 없음|올리는 중|같은 이름의 파일이 여러 개)\)$/),name=w?w[1]:p,old=m.files.find(f=>f.name===name);
+      if(old)old.why=w?w[2]:'';else if(name&&!m.files.some(f=>f.name.includes(name)))m.files.push({name,url:'',why:w?w[2]:''});
+    }
+  }
+  m.body=(cut<0?lines:lines.slice(cut+1)).map(l=>l.trimEnd()).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+  return m;
+}
+
+// ---- 지어낸 예시 ----
+const SAMPLE=[
+ ['2027-01-05 받음 김교무 - 새학기 계획서 제출 안내','09:10',[['계획서 양식.hwp','https://drive.google.com/drive/my-drive'],['제출 예시.pdf','']],'안녕하세요. 새학기 계획서 제출을 안내드립니다.\n\n1. 제출 기한: 1월 8일(금) 16시\n2. 제출 방법: 첨부한 양식에 적어 쪽지로 회신\n\n감사합니다.'],
+ ['2027-01-04 보냄 박연구 - 연수 참석 명단','14:32',[['연수 참석 명단.xlsx','https://drive.google.com/drive/my-drive']],'요청하신 연수 참석 명단을 보내드립니다. 확인 부탁드립니다.'],
+ ['2027-01-04 받음 이정보 - 프린터 점검 안내','10:05',[],'오늘 15시부터 16시까지 2층 프린터를 점검합니다. 그 시간에는 3층 프린터를 써 주세요.']
+].map(([name,time,files,body],i)=>{
+  const x=fromList({id:'s'+i,name,url:'',info:JSON.stringify({v:1,at:name.slice(0,10)+'T'+time,files:files.map(([name,url])=>({name,url}))})});
+  x.n.body=body;x.full=true;return x;
+});
+
+let items=[],next='',kind='all',query='',sample=false,run=0,last=0,open=null,scroll=0;
+const seen=new Set(store.get('seen',[]));
+const SIZES=[['작게',15],['보통',17],['크게',20],['아주 크게',24]];let size=store.get('size',FIRST_SIZE);
+const setSize=()=>{const s=SIZES[size]||SIZES[size=1];document.documentElement.style.setProperty('--fs',s[1]+'px');$('size').textContent='글씨 '+s[0]};
+$('size').onclick=()=>{size=(size+1)%SIZES.length;store.set('size',size);setSize()};setSize();
+
+const say=(t='')=>{$('state').textContent=t;$('state').hidden=!t};
+const day=k=>{const [y,m,d]=k.slice(0,10).split('-').map(Number);return `${y===new Date().getFullYear()?'':y+'년 '}${m}월 ${d}일 ${'일월화수목금토'[new Date(y,m-1,d).getDay()]}요일`};
+const call=(name,...a)=>new Promise((ok,no)=>script?script.run.withSuccessHandler(ok).withFailureHandler(no)[name](...a):no(new Error('NO_SCRIPT')));
+
+function problem(e){
+  const m=String(e&&e.message||e);
+  if(m.includes('NO_SCRIPT'))return ['여기서는 드라이브를 읽을 수 없습니다','Apps Script에서 배포한 웹앱 주소로 열어 주세요.'];
+  if(m.includes('NO_FOLDER'))return ['드라이브에서 쪽지 폴더를 찾지 못했습니다','PC의 "메모 일정함"에서 쪽지 저장을 켰는지, 코드.gs의 폴더 이름이 드라이브의 폴더 이름과 같은지 확인해 주세요.'];
+  if(/NOT_A_NOTE|BAD_ID/.test(m))return ['이 쪽지를 열 수 없습니다','목록을 새로고침한 뒤 다시 눌러 주세요.'];
+  if(/authoriz|permission|권한|승인/i.test(m))return ['드라이브 읽기를 허용해 주세요','Apps Script 편집기에서 checkConnection을 한 번 실행해 권한을 허용한 뒤 다시 열어 주세요.'];
+  if(/quota|limit|too many|한도|횟수/i.test(m))return ['잠시 뒤 다시 시도해 주세요','짧은 시간에 요청이 많아 잠깐 막혔습니다.'];
+  return ['쪽지를 불러오지 못했습니다','인터넷 연결을 확인하고 다시 시도해 주세요.'];
+}
+const notice=([h,p],...b)=>el('div',{className:'msg'},el('h2',{textContent:h}),el('p',{textContent:p}),...b);
+const btn=(t,f)=>el('button',{className:'go',textContent:t,onclick:f});
+
+async function load(more){
+  if(sample)return draw();
+  const me=++run;$('more').disabled=true;
+  if(!more)say(query?`"${query}" 찾는 중입니다.`:'쪽지를 불러오는 중입니다.');
+  try{
+    const r=await call('listNotes',{kind,query,page:more?next:''});
+    if(me!==run)return;
+    const old=new Map(items.map(x=>[x.id,x])),m=new Map(more?old:[]);
+    for(const f of r.notes)if(TITLE.test(f.name))m.set(f.id,fromList(f));
+    items=[...m.values()];next=r.next;last=Date.now();draw();
+  }catch(e){
+    if(me!==run)return;console.error(e);
+    const p=problem(e);
+    if(items.length)say(`${p[0]}. 앞서 불러온 쪽지를 보여 드립니다.`);
+    else{next='';say();$('more').hidden=true;$('rows').replaceChildren(notice(p,btn('다시 시도',()=>load()),btn('예시 보기',()=>demo(true))))}
+  }finally{if(me===run)$('more').disabled=false}
+}
+function demo(on){sample=on;$('sample').hidden=!on;items=on?SAMPLE:[];next='';on?draw():load()}
+function visible(){
+  const q=query.toLowerCase();
+  return items.filter(({n})=>(kind==='all'||kind===n.dir||(kind==='file'&&n.files.length))&&(!sample||!q||[n.title,n.who,n.body,...n.files.map(f=>f.name)].join(' ').toLowerCase().includes(q)))
+   .sort((a,b)=>b.n.key.localeCompare(a.n.key));
+}
+function draw(){
+  const v=visible(),out=[];let d;
+  for(const x of v){
+    const n=x.n,t=n.key.slice(0,10);if(t!==d){d=t;out.push(el('h3',{textContent:day(t)}))}
+    const r=el('button',{className:'row'+(seen.has(x.id)||n.dir==='out'||sample?'':' new'),onclick:()=>show(x)},
+      el('div',{},el('span',{textContent:(n.dir==='out'?'보냄: ':'')+(n.who||'이름 없음')}),el('span',{textContent:n.key.slice(11)})),
+      el('b',{textContent:n.title||'(제목 없음)'}));
+    if(n.files.length)r.append(el('i',{textContent:`첨부 ${n.files.length}개`}));
+    if(open&&open.id===x.id)r.setAttribute('aria-current','true');
+    out.push(r);
+  }
+  $('more').hidden=!next;
+  if(!v.length){
+    if(kind==='all'&&!query)out.push(notice(['아직 저장된 쪽지가 없습니다','PC의 "메모 일정함"이 켜져 있으면 받고 보낸 쪽지가 5분마다 여기에 올라옵니다.'],btn('예시 보기',()=>demo(true))));
+    else out.push(notice(['맞는 쪽지가 없습니다',next?'아래의 "이전 쪽지 더 보기"를 눌러 더 찾아보세요.':'다른 낱말로 찾거나 전체를 눌러 보세요. 방금 올라온 쪽지는 검색에 잡히기까지 잠시 걸릴 수 있습니다.']));
+  }
+  if(sample)out.push(el('div',{className:'msg'},btn('예시 닫기',()=>demo(false))));
+  $('rows').replaceChildren(...out);
+  say(sample||!v.length?'':query?`"${query}" 검색 결과 ${v.length}건${next?' 이상':''}`:`${new Date(last).toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'})}에 불러왔습니다.`);
+}
+function body(box,text){
+  // https 주소만 누를 수 있게 하고 나머지는 글자로 둔다.
+  let i=0;
+  for(const m of text.matchAll(/https:\/\/[^\s<>")\]]+/g)){box.append(text.slice(i,m.index),el('a',{href:m[0],target:'_blank',rel:'noopener',textContent:m[0]}));i=m.index+m[0].length}
+  box.append(text.slice(i));
+}
+function paint(x,wait){
+  const n=x.n,dl=el('dl',{},el('dt',{textContent:n.dir==='out'?'받는 사람':'보낸 사람'}),el('dd',{textContent:n.who||'이름 없음'}),
+    el('dt',{textContent:n.dir==='out'?'보낸 때':'받은 때'}),el('dd',{textContent:`${day(n.key)} ${n.key.slice(11)}`}));
+  const a=el('article',{},el('h2',{tabIndex:-1,textContent:n.title||'(제목 없음)'}),dl);
+  if(n.files.length){
+    const f=el('div',{className:'files'},el('h4',{textContent:`첨부파일 ${n.files.length}개`}));
+    for(const z of n.files){
+      const why={'PC에 없음':'PC에 내려받지 않은 파일','올리는 중':'드라이브에 올리는 중','같은 이름의 파일이 여러 개':'같은 이름의 파일이 여러 개'}[z.why]||'아직 드라이브에 없음';
+      f.append(z.url?el('a',{href:z.url,target:'_blank',rel:'noopener'},el('span',{textContent:z.name}),el('span',{textContent:'열기'}))
+        :el('p',{},el('span',{textContent:z.name}),el('span',{textContent:why})));
+    }
+    a.append(f);
+  }
+  const t=el('div',{id:'text'});body(t,n.body||(wait?'':'(본문 없음)'));a.append(t);
+  if(wait)a.append(el('p',{textContent:wait,style:'color:var(--sub)'}));
+  const bar=el('div',{className:'bar'},el('button',{id:'back',textContent:'목록',onclick:shut}));
+  if(/^https:\/\//.test(x.url))bar.append(el('a',{href:x.url,target:'_blank',rel:'noopener',textContent:'드라이브에서 보기'}));
+  $('note').replaceChildren(bar,a);
+}
+async function show(x){
+  scroll=$('list').scrollTop;const first=!open;open=x;if(!sample){seen.add(x.id);store.set('seen',[...seen].slice(-3000))}
+  document.body.classList.add('reading');if(first&&script&&script.history)script.history.push({note:1});
+  draw();$('list').scrollTop=scroll;$('note').scrollTop=0;
+  paint(x,x.full?'':'전체 내용을 불러오는 중입니다.');$('note').querySelector('h2').focus({preventScroll:true});
+  if(x.full)return;
+  try{x.n=fromText(x.n,await call('readNote',x.id));x.full=true;if(open===x)paint(x)}
+  catch(e){console.error(e);if(open===x)paint(x,`${problem(e)[0]}. 목록으로 돌아가 다시 눌러 주세요.`)}
+}
+function shut(){if(!open)return;document.body.classList.remove('reading');open=null;$('note').replaceChildren(el('p',{className:'pick',textContent:'쪽지를 고르면 여기에 내용이 나옵니다.'}));draw();$('list').scrollTop=scroll}
+// 핸드폰의 뒤로 가기로 쪽지에서 목록으로 돌아온다.
+if(script&&script.history)script.history.setChangeHandler(e=>{if(!(e.state&&e.state.note))shut()});
+$('find').onsubmit=e=>{e.preventDefault();query=$('q').value.trim();$('q').blur();if(!sample)items=[];load()};
+$('q').oninput=()=>{if(!$('q').value&&query){query='';if(!sample)items=[];load()}};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{kind=b.dataset.k;document.querySelectorAll('nav button').forEach(o=>o.setAttribute('aria-pressed',o===b));if(!sample)items=[];load()});
+$('reload').onclick=()=>load();$('more').onclick=()=>load(true);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!sample&&!open&&last&&Date.now()-last>300000)load()});
+load();
+</script>
+</body></html>
